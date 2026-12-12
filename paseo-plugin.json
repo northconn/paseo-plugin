@@ -1,7 +1,7 @@
 {
   "id": "northconn",
   "name": "NorthConn",
-  "description": "NorthConn engineering role skills for Claude Code and Codex agents",
+  "description": "NorthConn engineering roles, local operational overlays and shared skills for Claude Code and Codex agents",
   "media": [],
   "requirements": {
     "paseo": ">=0.21.1"

@@ -1,113 +1,268 @@
 # NorthConn Paseo plugin
 
-A Paseo plugin that distributes NorthConn's shared engineering role skills to the coding
-agents Paseo runs: Claude Code (every subscription or endpoint, including providers with their
-own `CLAUDE_CONFIG_DIR`) and Codex. Each skill has one canonical definition in this repository.
+Composable agent configuration for Paseo. An agent is put together from independent parts:
 
-| Skill | Role |
-| --- | --- |
-| `northconn-orchestrator` | Planning, architecture, requirements, task decomposition, delegation, verification, technical decisions |
-| `northconn-engineer` | Implementation, tests, refactoring, documentation, correcting review findings |
-| `northconn-reviewer` | Independent verification: correctness, architecture, regressions, security, acceptance criteria |
+**Agent = Runtime + Role + Overlays + Skills + Task**
 
-Agents discover the skills on their own (from each skill's `description`) and you can invoke
-them by name, for example `/northconn-reviewer` in Claude Code, or by asking Codex to use the
-skill by its name.
+| Part | What it is | Who owns it | How it reaches the agent |
+| --- | --- | --- | --- |
+| Runtime | Provider, subscription, model, thinking level, permission mode, Agent Profile, workspace | Paseo | Paseo, unchanged by this plugin |
+| Role | Behavioural identity: responsibilities and working principles (Orchestrator, Implementation Engineer, Independent Reviewer) | This repository (`roles/`) | Injected into the system instructions |
+| Overlay | Operational context: host, organisation, project governance, methods | The operator, on the daemon host (`~/.agents/overlays/`) | Injected into the system instructions, only when selected |
+| Skill | Reusable procedure, loaded on demand | This repository (`skills/`) | The provider's native skill discovery |
+| Task | The immediate objective | The operator or another agent | The normal Paseo conversation |
 
-Requirements: Paseo daemon and app 0.21.1 or newer, plugins enabled on the daemon
-(Settings > Plugins, or `"pluginsEnabled": true` in `~/.paseo/config.json`). Tested with Claude
-Code 2.1.346 and Codex CLI 0.174.0 on Linux (WSL2).
+Roles and overlays are selected per agent in the native Paseo composer, independently of
+provider, model and profile, and stored on the agent. The same role works with every supported
+provider; the plugin contains no provider-specific role text.
 
-## How it works
+Requirements: Paseo daemon and app 0.21.1 or newer, plugins enabled on the daemon (Settings >
+Plugins, or `"pluginsEnabled": true` in `~/.paseo/config.json`). Codex CLI 0.121.0 or newer.
+Verified with Paseo 0.21.1, Claude Code 2.1.346 and Codex CLI 0.174.0 on Linux (WSL2); see
+[docs/verification-0.2.0.md](docs/verification-0.2.0.md).
 
-Paseo has no skill contribution for plugins, so the plugin places the skills where the agents
-already look for user skills:
+## Roles
+
+| Id | Label | In short |
+| --- | --- | --- |
+| `orchestrator` | Orchestrator | Requirements, architecture, planning, decomposition, delegation, verification, technical decisions |
+| `engineer` | Implementation Engineer | Implementation, tests, refactoring, documentation, review findings, reproducible evidence |
+| `reviewer` | Independent Reviewer | Independent verification of correctness, requirements, architecture, regressions, security and evidence |
+
+Each role is `roles/<id>/ROLE.md`: YAML frontmatter (`name`, `label`, `description`) and a
+Markdown body, which is the instructions. Custom local roles are not supported in 0.2.0.
+
+## Skills
+
+The v0.1.0 skills stay available under the same names: `northconn-orchestrator`,
+`northconn-engineer`, `northconn-reviewer`. Since 0.2.0 a skill holds only procedures (brief
+template, lifecycle, proof and report format, review checklist, verdict format). The role itself
+lives in `roles/`; the generator copies it into each installed skill folder as `ROLE.md`, and
+`SKILL.md` tells the agent to read it only when the role is not already in its system
+instructions. An agent that invokes a skill without a selected role still gets the role.
+
+Skill distribution is unchanged from v0.1.0:
 
 ```
 ~/.agents/skills/northconn-<role>/           managed copy (Codex reads this folder)
-  SKILL.md
+  SKILL.md, ROLE.md
   .northconn-managed-files.json              ownership marker: owner + sha256 of each file
 <CLAUDE_CONFIG_DIR>/skills/northconn-<role>  symlink to the managed copy, one per Claude
                                              configuration directory (default ~/.claude)
 ~/.agents/skills/.northconn-link-dirs.json   folders the plugin linked into, for removal
 ```
 
-- **When it runs.** On plugin start it installs the managed copies and links them into the
-  daemon's default Claude configuration directory. Before each agent launch
-  (`agent.open.before`) it reads the providers from the daemon configuration, finds every
-  Claude provider (built-in `claude` and custom providers that extend it) and links the skills
-  into that provider's `CLAUDE_CONFIG_DIR`. A provider added later is covered at its first
-  launch. When nothing changed this is a hash check; it never blocks or fails a launch.
-- **Ownership.** A folder is the plugin's only when it holds the marker with the plugin's
-  owner; a link is the plugin's only when it points at one of those folders. An existing skill
-  or link with the same name is reported as a conflict in the plugin logs and left unchanged.
-  Nothing else in the skill folders is read, moved or deleted.
-- **Upgrades.** Skills are rewritten in place (staged, then renamed), so an upgrade never
-  produces a second copy. A skill removed from this repository is removed from disk.
-- **Removal.** When the plugin stops (disable, reload, update, remove, daemon shutdown) it
-  removes its links, its managed folders, its state file, and any `skills` folder it created
-  that is empty again. The next start installs everything again.
-- **What it never touches.** Provider configuration (`~/.paseo/config.json` providers, Claude
-  `settings.json`, Codex `config.toml`), credentials, permissions and approval settings. It
-  reads only the `extends`, `enabled` and `CLAUDE_CONFIG_DIR` fields of each provider and
-  never logs configuration values. It does not create a Claude configuration directory that
-  does not exist.
+The plugin installs and links the skills at start and before each agent launch, finds Claude
+configuration directories from the daemon's provider settings (reading only `extends`, `enabled`
+and `CLAUDE_CONFIG_DIR`), never overwrites a skill or link it does not own (clashes are logged),
+and removes everything it added when it stops.
 
-### Why the skills are embedded in the server bundle
+## Overlays
 
-Paseo compiles `index.server.ts` into one bundle and runs it from the daemon, with no path back
-to the plugin folder and no support for importing Markdown. `npm run generate` therefore embeds
-`skills/**` into `server/generated/skills.ts`. `skills/` stays the only place to edit a skill;
-`npm test` fails when the generated module is out of date.
+### Create an overlay
+
+An overlay is a folder under the overlay root, named after its id, containing `OVERLAY.md`.
+A synthetic example:
+
+```bash
+mkdir -p ~/.agents/overlays/example-host
+cat > ~/.agents/overlays/example-host/OVERLAY.md <<'EOF'
+---
+name: example-host
+label: Example host
+description: "Tools and conventions of the example build host."
+version: "1.0.0"
+---
+
+# Operational context
+
+This host builds with `make` and keeps caches under `/var/cache/build`.
+
+## Approval boundaries
+
+Ask the operator before deleting caches or restarting services.
+
+## References
+
+Use the `northconn-engineer` skill for the proof and report format.
+EOF
+```
+
+Then open the Overlays control in the composer and press Refresh. No plugin reload is needed to
+add, change or remove an overlay.
+
+### Format
+
+- Folder name = id: lower-case letters, digits and dashes, 1 to 64 characters, starting with a
+  letter or digit (`^[a-z0-9][a-z0-9-]{0,63}$`).
+- Frontmatter, required: `name` (equal to the folder name), `label` (up to 80 characters),
+  `description` (up to 500). Optional: `version`.
+- Frontmatter syntax: flat `key: value` lines; values plain, `"double quoted"` or
+  `'single quoted'`. Quote any value containing `: `. Nesting, lists, anchors, tags and block
+  values are rejected. Unknown fields are reported as warnings and otherwise ignored: no field
+  grants permissions, changes runtime settings or runs code.
+- Body: the instructions, Markdown, not empty. Only the body is injected, never the frontmatter.
+- Size: at most 64 KiB per `OVERLAY.md`, UTF-8.
+
+### Where overlays live and what the plugin does with them
+
+- Default root: `~/.agents/overlays` on the daemon host. Change it in Settings > Plugins >
+  NorthConn > Overlay folder (an absolute path or `~/path`; empty means the default). A missing
+  or empty root is a valid state.
+- Discovery reads only the direct subfolders of the root, fresh on every request, sorted by id.
+  Invalid overlays are reported with a reason and do not hide the valid ones.
+- Lookups take ids, never paths. Every folder and `OVERLAY.md` is resolved with `realpath` and
+  must stay inside the real root; symlinks are allowed only when they resolve inside the root.
+  Only regular files are read.
+- The plugin only reads overlays. It never writes, moves, copies, publishes or deletes them;
+  reload, update, disable and remove leave them untouched. Overlays are not part of this
+  repository or the plugin bundle.
+- The app never reads the daemon's filesystem: it asks the plugin over typed RPCs
+  (`northconn.roles.list`, `northconn.overlays.list`, `northconn.composition.preview`), which
+  return overlay metadata and, for an explicitly requested preview only, the composed text.
+
+## Select a role and overlays
+
+In the composer of a new agent (a draft in a workspace, or the New workspace screen):
+
+- **NorthConn role**: a select with No role (default) and the three roles, with descriptions.
+- **Overlays**: opens the NorthConn modal. Add overlays from the available list, order them with
+  ↑ and ↓, remove them, refresh the list, and see invalid overlays with their reasons. Nothing is
+  selected by default. Selected overlays that no longer exist are marked.
+- **Effective instructions** (in the same modal, collapsed by default): the order, the
+  composed text and its approximate length. It makes no model request.
+
+The selection is independent of the provider, model and profile controls, and changing them does
+not reset it. In a running agent's composer the NorthConn control shows the stored configuration
+read-only; roles and overlays are chosen when the agent is created.
+
+## Composition
+
+The plugin appends one block to the agent's system instructions:
+
+```markdown
+# NorthConn Agent Role: Orchestrator
+
+[role instructions]
+
+# NorthConn Operational Overlay: Host
+
+[overlay instructions]
+
+# NorthConn Operational Overlay: Governance
+
+[overlay instructions]
+```
+
+- Order: the role, then the overlays in the stored order. Each role and overlay appears once.
+- It is appended through `appendSystemPrompt` in `agent.open.before`, after the Agent Profile's
+  system prompt, Paseo's own appended instructions and earlier plugins' contributions, which all
+  stay as they are. Nothing replaces the provider's system prompt.
+- It is rebuilt from the canonical role and the current overlay files every time the agent opens
+  (create, reopen, resume, refresh). Paseo does not save it on the agent.
+- An agent without NorthConn configuration, or with no role and no overlays, gets nothing.
+- Unselected overlays are never read for an agent.
+
+Roles and overlays are behavioural guidance. Their order is not a security mechanism, and
+neither grants permissions or bypasses Paseo approvals.
+
+### Stored configuration
+
+The selection is stored as agent metadata under the key `northconn`:
+
+```json
+{ "northconn": { "schemaVersion": 1, "role": "orchestrator", "overlays": ["host", "governance"] } }
+```
+
+Ids only, never overlay text. The value is validated wherever it is used (unknown fields, a
+different schema version, repeated or malformed ids are rejected). It survives app and daemon
+restarts. Programmatic creation can pass the same value in `paseo.agents.create({ metadata })`.
+Children of an agent do not inherit it.
+
+### When instructions are missing
+
+A configured agent never starts without its instructions:
+
+| Condition | Result |
+| --- | --- |
+| No role and no overlays | Normal agent |
+| Overlay root missing | Empty overlay list |
+| Invalid overlay that is not selected | Reported in the modal; others still listed |
+| Selected overlay removed, malformed or over 64 KiB | Creation fails, or the next reopen and message fail, with an error naming the overlay |
+| Selected role unavailable | Same, naming the role |
+| Stored configuration invalid | Same, explaining why |
+| Provider does not apply plugin instructions | Same, as a compatibility error |
+| Overlay list or preview temporarily unavailable | Error in the modal with Retry |
+
+The error appears where the action was started, for example "Failed to send message: Plugin
+northconn agent.open.before failed: NorthConn: the selected overlays cannot be used: Overlay
+"host": not found in the overlay root." Fix or restore the overlay and send again. Other agents
+are not affected.
+
+## Sessions, reopening and providers
+
+| | Claude Code (default config, other `CLAUDE_CONFIG_DIR`, DeepSeek-compatible endpoint) | Codex |
+| --- | --- | --- |
+| Where the block goes | End of the system prompt of every API request | Developer instructions of the thread |
+| Reopen / resume with unchanged definitions | Same block, once | Nothing added |
+| Reopen / resume after a role or overlay changed | The next request carries only the new block | Paseo adds one developer message with the complete new set, marked as superseding the earlier one; the original instructions stay in the conversation history |
+| Context compaction | The system prompt is re-sent with every request, so it is unaffected | Not verified in 0.2.0 |
+
+A change to an overlay applies at the agent's next open, not to a turn that is already running.
+Paseo reopens agents before their next prompt after a plugin reload or update, and
+`paseo agent reload <id>` reopens one agent. For a clean Codex history after a large change,
+start a new agent.
+
+## Logs
+
+The plugin writes one JSON object per line to its log (`paseo plugin logs northconn`, or
+Settings > Plugins > Logs). Events: `roles.discovered`, `overlays.discovered`,
+`configuration.validated`, `configuration.rejected`, `composition.succeeded`,
+`composition.failed`, `provider.unsupported`, `skills.sync`, `settings.invalid`. A composition
+records the agent id, plugin version, provider, reason, role, overlay ids, SHA-256 of the role,
+of each overlay and of the composed block, and its length. Logs never contain instruction text,
+environment values or credentials.
+
+## Privacy
+
+Overlays are stored locally, but an injected overlay is sent to the selected provider's model
+backend with every request of that agent, which may be a third-party endpoint. Select overlays
+deliberately, keep secrets out of them, and remember that the preview shows exactly what is
+sent. Overlay text is never logged and never sent to agents that did not select it.
 
 ## Install
 
-Typecheck and test first when installing from a working copy (`npm ci && npm run check`).
-
-From a local folder (development; Paseo runs the plugin from that folder):
+The plugin has no runtime dependencies and no build step.
 
 ```bash
-paseo plugin install /absolute/path/to/paseo-plugin
-```
-
-From the private NorthConn repository. The daemon fetches over SSH with the Git credentials of
-the user it runs as, so that user needs read access to `northconn/paseo-plugin`:
-
-```bash
+# From the private NorthConn repository (the daemon user needs read access over SSH)
 paseo plugin install git@github.com:northconn/paseo-plugin.git
-paseo plugin install git@github.com:northconn/paseo-plugin.git --ref v0.1.0   # a tag, branch or commit
+paseo plugin install git@github.com:northconn/paseo-plugin.git --ref v0.2.0   # a tag, branch or commit
+
+# From a working copy (development)
+npm ci && npm run check
+paseo plugin install /absolute/path/to/paseo-plugin
+
+paseo plugin ls northconn        # STATUS running
+paseo plugin logs northconn
 ```
-
-The plugin has no runtime dependencies and no `build` step. Check it with:
-
-```bash
-paseo plugin ls northconn        # STATUS should be running
-paseo plugin logs northconn      # installed / linked / conflict lines
-ls -la ~/.agents/skills ~/.claude/skills | grep northconn
-```
-
-## Configuration
-
-None. Claude configuration directories come from the Paseo provider settings you already
-have; for example a custom provider
-
-```json
-"claude-r": { "extends": "claude", "env": { "CLAUDE_CONFIG_DIR": "/home/me/.claude-team" } }
-```
-
-gets the skills linked into `/home/me/.claude-team/skills` the first time a `claude-r` agent
-opens. Every Claude subscription and Codex use the same managed copy.
 
 ## Upgrade
 
-- Git installation: `paseo plugin update northconn` (add `--ref <tag>` to move to a specific
-  release). Paseo stages the new revision, stops the old one (which removes the skills) and
-  starts the new one (which installs them again). If preparation fails, the old version keeps
-  running.
-- Local folder: update the folder (`git pull`), then `paseo plugin reload northconn`.
+- Git installation: `paseo plugin update northconn` (add `--ref <tag>` for a specific release).
+  Paseo stages the new revision, stops the old one (which removes the managed skills) and starts
+  the new one (which installs them again). If preparation fails the old version keeps running.
+- From 0.1.0: no action needed. Skills keep their names and gain `ROLE.md`; existing agents have
+  no NorthConn configuration and behave as before. Overlays start empty until you create some.
+- Local folder: `git pull`, then `paseo plugin reload northconn`.
 
-Running agents pick up the new skills: Paseo reopens agents before their next prompt when a
-plugin with an `agent.open.before` hook reloads.
+Open agents reopen before their next prompt after an upgrade.
+
+### Roll back
+
+`paseo plugin update northconn --ref v0.1.0` (or the previous tag). Agents created with a role or
+overlays keep the `northconn` metadata, which 0.1.0 ignores, so they run without those
+instructions until you upgrade again. Overlay files are not affected.
 
 ## Remove
 
@@ -115,12 +270,13 @@ plugin with an `agent.open.before` hook reloads.
 paseo plugin remove northconn
 ```
 
-The plugin's stop handler removes every managed skill, link and state file. Paseo then deletes
-the managed checkout of a Git installation; a local folder installation is never deleted. Your
-own skills, other plugins' skills and provider configuration stay as they were.
+The plugin removes its managed skills, links and state file; Paseo deletes the managed checkout
+and the plugin settings (the overlay root setting). Overlays, your own skills and provider
+configuration stay as they were. The `northconn` metadata stays on agents created with it and is
+ignored without the plugin.
 
-If the plugin was ever killed without running its stop handler, remove the leftovers by hand.
-Only entries carrying the plugin's marker, or links to them, are affected:
+If the plugin was ever killed without running its stop handler, remove the skill leftovers by
+hand. Only entries carrying the plugin's marker, or links to them, are affected:
 
 ```bash
 cat ~/.agents/skills/.northconn-link-dirs.json      # the Claude skill folders that were linked
@@ -133,39 +289,53 @@ done
 rm -f ~/.agents/skills/.northconn-link-dirs.json
 ```
 
-## Limitations
+## Troubleshooting
 
-- The skills are user-wide on the daemon machine: Claude Code and Codex sessions started
-  outside Paseo by the same user see them too, while the plugin is running.
-- Install the plugin in one Paseo daemon per user account. Two daemons sharing a home directory
-  would share `~/.agents/skills`, and stopping either would remove the skills for both.
-- Claude providers with their own `CLAUDE_CONFIG_DIR` get the skills at their first launch
-  after the plugin starts, not before.
-- Codex is supported through `~/.agents/skills`; a custom `CODEX_HOME` does not change that.
-  Codex providers that launch with a different `HOME` are not covered.
-- On Windows the links are directory junctions. This milestone was verified on Linux only.
-- Agent profiles, role selection when creating an agent and delegation policies are out of
-  scope for 0.1.0.
+| Symptom | Check |
+| --- | --- |
+| The NorthConn controls are missing from the composer | `paseo plugin ls northconn` shows `running`; the app and daemon are 0.21.1 or newer |
+| An overlay is not listed | The modal's invalid list and `paseo plugin logs northconn` (`overlays.discovered`); folder name, `name`, required fields, quoting, size, symlinks outside the root |
+| An agent fails with "NorthConn: ..." | The message names the role or overlay; restore it, or create a new agent without it |
+| A change to an overlay is not visible | It applies at the next open: `paseo agent reload <id>`, or send the next message after a plugin reload |
+| Which instructions did an agent get? | The `composition.succeeded` log line: hashes of the role, each overlay and the block |
+
+## Known limitations
+
+- Running agents show their NorthConn configuration read-only; it is chosen at creation.
+- Codex keeps superseded instructions in its history (see above); compaction behaviour with
+  injected instructions is not verified.
+- No provider without `appendSystemPrompt` support was available to test; that path is covered
+  by unit tests only and fails explicitly.
+- Interaction with other plugins that also append instructions is covered by unit tests only.
+- The plugin log keeps a limited number of recent lines; copy composition evidence you need to
+  keep.
+- The skills are visible to every Claude Code and Codex session of the daemon user while the
+  plugin runs. Install the plugin in one Paseo daemon per user account.
+- Verified on Linux only.
 
 ## Develop
 
 ```bash
 npm ci
-npm run generate     # after editing anything under skills/
-npm run check        # typecheck + tests (node:test, no extra dependencies)
+npm run generate     # after editing roles/ or skills/
+npm run check        # typecheck + tests (node:test)
 paseo plugin reload northconn
 ```
 
-To add a skill, create `skills/northconn-<name>/SKILL.md` with `name` and `description`
-frontmatter (quote the description), run `npm run generate`, and commit both.
-
 ```
-index.server.ts            plugin entry: start sync, agent.open.before hook, stop cleanup
-server/manager.ts          serialized sync and removal, state file
-server/sync.ts             install, update, link, unlink and remove with ownership rules
-server/targets.ts          ~/.agents/skills and the Claude configuration directories
-server/generated/skills.ts generated from skills/ (do not edit)
-scripts/generate-skills.mjs the generator
-skills/                    canonical skills
-test/                      unit tests
+index.server.ts             daemon entry: hooks, RPCs, settings, skill sync
+index.client.tsx            app entry: composer controls, settings screen
+client/                     composer items, NorthConn modal, settings screen, RPC queries
+shared/contracts.ts         metadata schema, RPC contracts, settings definition
+shared/selection.ts         overlay selection ordering
+server/agent-hooks.ts       create validation and open composition
+server/composition.ts       deterministic composition and hashes
+server/overlays.ts          read-only overlay registry
+server/frontmatter.ts       strict frontmatter reader
+server/roles.ts             role registry
+server/manager.ts, sync.ts, targets.ts   v0.1.0 skill distribution
+server/generated/           generated from roles/ and skills/ (do not edit)
+scripts/generate.mjs        the generator
+roles/, skills/             canonical roles and skills
+test/                       unit tests
 ```
