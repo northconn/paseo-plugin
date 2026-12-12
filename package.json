@@ -1,29 +1,26 @@
 {
-  "name": "paseo-plugin",
+  "name": "@northconn/paseo-plugin",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
+  "description": "NorthConn Paseo plugin: shared engineering role skills for Claude Code and Codex",
+  "type": "module",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
     "OVERVIEW.*.md",
-    "index.client.ts",
-    "index.client.tsx",
     "index.server.ts",
-    "index.server.tsx",
-    "client/",
     "server/",
-    "shared/"
+    "skills/"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "generate": "node scripts/generate-skills.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.21.1",
-    "@tanstack/react-query": "^5.90.11",
     "@types/node": "^20.9.0",
-    "@types/react": "~19.2.0",
-    "react": "19.1.0",
-    "react-native": "0.81.5",
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   }
