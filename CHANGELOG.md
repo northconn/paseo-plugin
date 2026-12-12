@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.1: SoFa MCP server attachment
+
+### Added
+
+- SoFa's MCP server (`https://mcp.northconn.com/mcp`, a host-scope setting) is attached to every
+  interactive agent launch whose provider accepts MCP servers, under the name `sofa`. The client
+  runs SoFa's OAuth itself; no token or credential is injected.
+
+### Changed
+
+- The `sofa-mcp` URL setting is accepted only when it is an https URL on an allowlisted host
+  (`mcp.northconn.com`); any other value is logged and the default is used.
+- A history open and a background helper agent get no `sofa` server, and a person's own `sofa`
+  entry is never overridden.
+
+### Upgrade
+
+From 0.3.0: `paseo plugin update northconn` (or `--ref v0.3.1`). No configuration change is needed.
+
+### Rollback
+
+`paseo plugin update northconn --ref v0.3.0`. The `sofa-mcp` setting is ignored by 0.3.0.
+
 ## 0.3.0: Provider verification and DeepSeek Harness
 
 ### Fixed

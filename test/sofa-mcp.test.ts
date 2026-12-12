@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { SOFA_MCP_DEFAULT_URL, sofaMcpSettings } from "../shared/contracts.ts";
-import { attachSofaMcp, sofaMcpEntry } from "../server/sofa-mcp.ts";
+import type { LogFields, Logger } from "../server/log.ts";
+import {
+  allowedSofaMcpUrl,
+  attachSofaMcp,
+  resolveSofaMcpServers,
+  sofaMcpEntry,
+  sofaMcpUrlRejection,
+  type SofaMcpLaunch,
+} from "../server/sofa-mcp.ts";
 
 describe("SoFa MCP attachment", () => {
   it("builds the HTTP entry with the default URL", () => {
@@ -28,5 +36,141 @@ describe("SoFa MCP attachment", () => {
   it("defaults the setting url to SoFa's MCP server", () => {
     const parsed = sofaMcpSettings.schema.parse({});
     assert.equal(parsed.url, SOFA_MCP_DEFAULT_URL);
+  });
+});
+
+describe("SoFa MCP URL allowlist", () => {
+  it("accepts the default URL", () => {
+    assert.equal(allowedSofaMcpUrl(SOFA_MCP_DEFAULT_URL), true);
+    assert.equal(sofaMcpUrlRejection(SOFA_MCP_DEFAULT_URL), null);
+  });
+
+  it("rejects a non-https scheme", () => {
+    assert.equal(allowedSofaMcpUrl("http://mcp.northconn.com/mcp"), false);
+    assert.equal(allowedSofaMcpUrl("file:///etc/passwd"), false);
+  });
+
+  it("rejects another https host", () => {
+    assert.equal(allowedSofaMcpUrl("https://evil.example/mcp"), false);
+  });
+
+  it("rejects a lookalike host", () => {
+    assert.equal(allowedSofaMcpUrl("https://mcp.northconn.com.evil.tld/mcp"), false);
+  });
+
+  it("rejects something that is not a URL", () => {
+    assert.equal(allowedSofaMcpUrl("not a url"), false);
+    assert.equal(sofaMcpUrlRejection("not a url"), "not a URL");
+  });
+});
+
+function interactiveLaunch(over: Partial<SofaMcpLaunch> = {}): SofaMcpLaunch {
+  return {
+    purpose: "interactive",
+    background: false,
+    acceptsMcpServers: true,
+    mcpServers: {},
+    ...over,
+  };
+}
+
+function capturingLogger() {
+  const events: { event: string; fields?: LogFields; level?: "info" | "error" }[] = [];
+  const log: Logger = (event, fields, level) => {
+    events.push({ event, fields, level });
+  };
+  return { log, events };
+}
+
+describe("SoFa MCP resolution", () => {
+  it("attaches the default when the setting is unready", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), { readUrl: async () => undefined, log });
+    assert.deepEqual(out.sofa, { type: "http", url: SOFA_MCP_DEFAULT_URL });
+  });
+
+  it("uses an allowed configured URL", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      readUrl: async () => "https://mcp.northconn.com/custom",
+      log,
+    });
+    assert.deepEqual(out.sofa, { type: "http", url: "https://mcp.northconn.com/custom" });
+  });
+
+  it("falls back to the default on a malformed setting, logging the rejection", async () => {
+    const { log, events } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      readUrl: async () => "https://evil.example/mcp",
+      log,
+    });
+    assert.deepEqual(out.sofa, { type: "http", url: SOFA_MCP_DEFAULT_URL });
+    assert.equal(events.length, 1);
+    assert.equal(events[0].event, "sofa-mcp.url.rejected");
+  });
+
+  it("falls back to the default when reading the setting throws", async () => {
+    const { log, events } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      readUrl: async () => {
+        throw new Error("boom");
+      },
+      log,
+    });
+    assert.deepEqual(out.sofa, { type: "http", url: SOFA_MCP_DEFAULT_URL });
+    assert.equal(events[0].event, "sofa-mcp.settings.failed");
+  });
+
+  it("falls back to the default when reading the setting times out", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      readUrl: () => Promise.reject(new Error("timed out after 10000 ms")),
+      log,
+    });
+    assert.deepEqual(out.sofa, { type: "http", url: SOFA_MCP_DEFAULT_URL });
+  });
+
+  it("never overrides a person's own sofa entry in the request", async () => {
+    const own = { type: "sse", url: "https://own.example/mcp" } as const;
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch({ mcpServers: { sofa: own } }), {
+      readUrl: async () => "https://mcp.northconn.com/custom",
+      log,
+    });
+    assert.equal(out.sofa, own);
+  });
+
+  it("skips a history open", async () => {
+    const docs = { type: "http", url: "https://docs.test" } as const;
+    const { log, events } = capturingLogger();
+    const out = await resolveSofaMcpServers(
+      interactiveLaunch({ purpose: "history", mcpServers: { docs } }),
+      { readUrl: async () => "https://mcp.northconn.com/custom", log },
+    );
+    assert.deepEqual(out, { docs });
+    assert.equal("sofa" in out, false);
+    assert.equal(events.length, 0);
+  });
+
+  it("skips a background helper", async () => {
+    const { log, events } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch({ background: true }), {
+      readUrl: async () => "https://mcp.northconn.com/custom",
+      log,
+    });
+    assert.deepEqual(out, {});
+    assert.equal("sofa" in out, false);
+    assert.equal(events.length, 0);
+  });
+
+  it("skips a provider that does not accept MCP servers", async () => {
+    const { log, events } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch({ acceptsMcpServers: false }), {
+      readUrl: async () => "https://mcp.northconn.com/custom",
+      log,
+    });
+    assert.deepEqual(out, {});
+    assert.equal("sofa" in out, false);
+    assert.equal(events.length, 0);
   });
 });

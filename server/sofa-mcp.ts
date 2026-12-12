@@ -4,9 +4,17 @@
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 
 import { SOFA_MCP_DEFAULT_URL } from "../shared/contracts.ts";
+import type { Logger } from "./log.ts";
 
 type McpServerConfig = PluginSessionOpenRequest["mcpServers"][string];
 type McpServers = PluginSessionOpenRequest["mcpServers"];
+
+/**
+ * Hosts the sofa-mcp setting may point at. A configured URL is accepted only
+ * when it is an https URL on one of these hosts; anything else is logged and
+ * the default URL is used.
+ */
+export const SOFA_MCP_ALLOWED_HOSTS = ["mcp.northconn.com"] as const;
 
 /** The SoFa MCP server entry: an HTTP transport; the CLI runs SoFa's OAuth itself. */
 export function sofaMcpEntry(url: string): McpServerConfig {
@@ -21,6 +29,74 @@ export function sofaMcpEntry(url: string): McpServerConfig {
 export function attachSofaMcp(mcpServers: McpServers, url: string): Record<string, McpServerConfig> {
   if (mcpServers.sofa) return { ...mcpServers };
   return { ...mcpServers, sofa: sofaMcpEntry(url) };
+}
+
+/** Why `url` is not an allowed SoFa MCP URL, or null when it is. */
+export function sofaMcpUrlRejection(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "not a URL";
+  }
+  if (parsed.protocol !== "https:") return `protocol ${parsed.protocol}`;
+  if (!(SOFA_MCP_ALLOWED_HOSTS as readonly string[]).includes(parsed.hostname)) {
+    return `host ${parsed.hostname} is not allowed`;
+  }
+  return null;
+}
+
+/** True when `url` is an https URL on an allowed host. */
+export function allowedSofaMcpUrl(url: string): boolean {
+  return sofaMcpUrlRejection(url) === null;
+}
+
+/** What the SoFa MCP part of `agent.open.before` needs to know about the launch. */
+export interface SofaMcpLaunch {
+  purpose: "interactive" | "history";
+  /** A helper hidden from tabs, lists and attention; fixed at creation. */
+  background: boolean;
+  /** Whether the provider accepts MCP servers for this session. */
+  acceptsMcpServers: boolean;
+  mcpServers: McpServers;
+}
+
+export interface SofaMcpDeps {
+  /** Reads the configured URL; undefined means "no override, use the default". May throw. */
+  readUrl(): Promise<string | undefined>;
+  log: Logger;
+}
+
+/**
+ * The SoFa MCP part of `agent.open.before`, testable on its own. Attaches the
+ * SoFa server (name `sofa`) to an interactive launch that is not a background
+ * helper and whose provider accepts MCP servers; a history open, a background
+ * helper and a provider without MCP keep their request's servers unchanged. The
+ * configured URL is used only when it is an https URL on an allowed host; a
+ * missing, unreadable or rejected setting falls back to the default and is
+ * logged. A person's own `sofa` entry in the request is never overridden.
+ */
+export async function resolveSofaMcpServers(
+  launch: SofaMcpLaunch,
+  deps: SofaMcpDeps,
+): Promise<Record<string, McpServerConfig>> {
+  if (launch.purpose === "history" || launch.background || !launch.acceptsMcpServers) {
+    return launch.mcpServers;
+  }
+  let url = SOFA_MCP_DEFAULT_URL;
+  try {
+    const configured = await deps.readUrl();
+    if (configured !== undefined) {
+      if (allowedSofaMcpUrl(configured)) {
+        url = configured;
+      } else {
+        deps.log("sofa-mcp.url.rejected", { reason: sofaMcpUrlRejection(configured) }, "error");
+      }
+    }
+  } catch (error) {
+    deps.log("sofa-mcp.settings.failed", { message: String((error as Error)?.message ?? error) }, "error");
+  }
+  return attachSofaMcp(launch.mcpServers, url);
 }
 
 export { SOFA_MCP_DEFAULT_URL };
