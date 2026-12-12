@@ -12,8 +12,9 @@
 
 - The `sofa-mcp` URL setting is accepted only when it is an https URL on an allowlisted host
   (`mcp.northconn.com`); any other value is logged and the default is used.
-- A history open and a background helper agent get no `sofa` server, and a person's own `sofa`
-  entry is never overridden.
+- A history open and a background helper agent get no `sofa` server. A `sofa` server from another
+  plugin fails the open (Paseo refuses the name collision). Which entry wins against a `sofa` in the
+  CLI's own configuration depends on the provider.
 
 ### Upgrade
 
