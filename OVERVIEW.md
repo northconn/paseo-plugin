@@ -8,7 +8,9 @@ The skills keep one canonical copy in `~/.agents/skills`, where Codex reads them
 
 ## Setup
 
-Plugins must be enabled on the daemon. Paseo 0.21.1 or newer and Codex 0.121.0 or newer are required. The overlay folder can be changed in the plugin settings. Verified on Linux with Claude Code and Codex.
+Plugins must be enabled on the daemon. Paseo 0.21.1 or newer and Codex 0.121.0 or newer are required. The overlay folder can be changed in the plugin settings. Verified on Linux with Claude Code, Codex and DeepSeek Harness.
+
+Roles and overlays are accepted on Claude and Codex providers, including custom providers that extend them, and on providers you list as trusted in the plugin settings. Some provider plugins drop the instructions Paseo hands them, so every other provider is refused with an explicit error rather than running an agent without its role. List a provider as trusted only once its installed version delivers the instructions, for example a DeepSeek Harness version that applies Paseo's system prompt.
 
 ## Data and limits
 
