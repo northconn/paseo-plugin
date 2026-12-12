@@ -8,11 +8,12 @@ import {
   providerSupportRpc,
   sofaMcpSettings,
 } from "./shared/contracts.ts";
-import { appendOnce, createAgentHooks, type SupportLookup } from "./server/agent-hooks.ts";
+import { createAgentHooks, type SupportLookup } from "./server/agent-hooks.ts";
 import { CompositionError, compose } from "./server/composition.ts";
 import { PLUGIN_VERSION, ROLES } from "./server/generated/roles.ts";
 import { CANONICAL_SKILLS } from "./server/generated/skills.ts";
 import { createLogger } from "./server/log.ts";
+import { openWithSofaMcp } from "./server/open-hook.ts";
 import { resolveOverlayRoot } from "./server/overlay-root.ts";
 import { listOverlays } from "./server/overlays.ts";
 import { createSkillManager } from "./server/manager.ts";
@@ -86,35 +87,25 @@ export default function contribute(server: PluginServerContext) {
         log("skills.sync.failed", { provider: request.provider, message: String(error) }, "error");
       }
     }
-    // Role and overlay instructions: throws (failing the open) when a configured
-    // agent cannot get them. The provider refusal inside contribution() runs
-    // first: an agent whose provider is not verified throws here and never gets
-    // the SoFa attachment.
-    const text = await hooks.contribution(request, supportFrom(paseo));
-
-    // SoFa's MCP server, attached to an interactive launch that is not a
-    // background helper and whose provider accepts MCP servers. The URL is a
-    // plugin setting, accepted only when it is an https URL on an allowed host;
-    // the CLI runs SoFa's OAuth itself, so no token or credential is injected.
-    const mcpServers = await resolveSofaMcpServers(
-      {
-        purpose: request.purpose,
-        background: request.background,
-        acceptsMcpServers: request.capabilities.mcpServers,
-        mcpServers: request.mcpServers,
-      },
-      {
-        readUrl: async () => {
-          const state = await withTimeout(sofaMcp.read(), CONFIG_TIMEOUT_MS);
-          if (state.status !== "ready") return undefined;
-          return state.values.url || undefined;
-        },
-        log,
-      },
-    );
-
-    if (text === null) return { ...request, mcpServers };
-    return { ...request, appendSystemPrompt: appendOnce(request.appendSystemPrompt, text), mcpServers };
+    // Role and overlay instructions first: a configured agent whose provider is
+    // not verified is refused inside contribution() and never reaches the SoFa
+    // attachment. The SoFa MCP server then goes to an interactive launch that is
+    // not a background helper and whose provider accepts MCP servers; the URL is
+    // a plugin setting, accepted only when it is an https URL on an allowed host,
+    // and the CLI runs SoFa's OAuth itself, so no token or credential is injected.
+    return openWithSofaMcp(request, {
+      contribution: (req, support) => hooks.contribution(req, support),
+      support: supportFrom(paseo),
+      resolveMcpServers: (sofa) =>
+        resolveSofaMcpServers(sofa, {
+          readUrl: async () => {
+            const state = await withTimeout(sofaMcp.read(), CONFIG_TIMEOUT_MS);
+            if (state.status !== "ready") return undefined;
+            return state.values.url || undefined;
+          },
+          log,
+        }),
+    });
   });
 
   server.handle(providerSupportRpc, async ({ provider }, { paseo }) => {
