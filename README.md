@@ -14,12 +14,15 @@ Composable agent configuration for Paseo. An agent is put together from independ
 
 Roles and overlays are selected per agent in the native Paseo composer, independently of
 provider, model and profile, and stored on the agent. The same role works with every supported
-provider; the plugin contains no provider-specific role text.
+provider (see [Supported providers](#supported-providers)); the plugin contains no
+provider-specific role text.
 
 Requirements: Paseo daemon and app 0.21.1 or newer, plugins enabled on the daemon (Settings >
 Plugins, or `"pluginsEnabled": true` in `~/.paseo/config.json`). Codex CLI 0.121.0 or newer.
-Verified with Paseo 0.21.1, Claude Code 2.1.346 and Codex CLI 0.174.0 on Linux (WSL2); see
-[docs/verification-0.2.0.md](docs/verification-0.2.0.md).
+Verified with Paseo 0.21.1, Claude Code 2.1.346, Codex CLI 0.174.0 and DeepSeek Harness (DSH
+0.2.2-rc.5 through the DeepSeek Harness provider plugin with system prompt support) on Linux
+(WSL2); see [docs/verification-0.2.0.md](docs/verification-0.2.0.md) and
+[docs/verification-0.3.0.md](docs/verification-0.3.0.md).
 
 ## Roles
 
@@ -191,7 +194,8 @@ A configured agent never starts without its instructions:
 | Selected overlay removed, malformed or over 64 KiB | Creation fails, or the next reopen and message fail, with an error naming the overlay |
 | Selected role unavailable | Same, naming the role |
 | Stored configuration invalid | Same, explaining why |
-| Provider does not apply plugin instructions | Same, as a compatibility error |
+| Provider not verified to deliver plugin instructions (see [Supported providers](#supported-providers)) | Creation fails; an existing agent fails at its next reopen and message. The composer shows "not supported by this provider" before creation |
+| Provider reports that it does not apply plugin instructions | Same, as a compatibility error |
 | Overlay list or preview temporarily unavailable | Error in the modal with Retry |
 
 The error appears where the action was started, for example "Failed to send message: Plugin
@@ -199,14 +203,36 @@ northconn agent.open.before failed: NorthConn: the selected overlays cannot be u
 "host": not found in the overlay root." Fix or restore the overlay and send again. Other agents
 are not affected.
 
+## Supported providers
+
+Paseo reports every plugin provider as accepting plugin instructions, but a provider plugin can
+drop them without any error (DeepSeek Harness 0.1.0-beta.23 does). NorthConn therefore accepts a
+role or overlays only on providers known to deliver them, and refuses every other provider
+explicitly instead of letting an agent run without its instructions:
+
+- **Always supported:** the built-in `claude` and `codex` providers and every custom provider
+  that extends them (for example providers with their own `CLAUDE_CONFIG_DIR`), read from the
+  `extends` chain in the daemon configuration.
+- **Trusted by the operator:** providers listed under Settings > Plugins > NorthConn > Trusted
+  providers (comma separated ids), and custom providers that extend them. Plugins cannot see
+  which version of another provider plugin is installed, so list a provider only after
+  confirming that its installed version passes Paseo's instructions to the model.
+- **Everything else** (for example `copilot`, `opencode`, `pi`): refused.
+
+DeepSeek Harness (`deepseek-harness`): skills work with any version. Roles and overlays need a
+DeepSeek Harness provider plugin that applies Paseo's system prompt (it adds them as DSH's
+`personaSuffix`, after DSH's own guidance); add `deepseek-harness` to the trusted providers once
+that version is installed. Releases up to 0.1.0-beta.23 drop the instructions, so do not trust
+the provider with them.
+
 ## Sessions, reopening and providers
 
-| | Claude Code (default config, other `CLAUDE_CONFIG_DIR`, DeepSeek-compatible endpoint) | Codex |
-| --- | --- | --- |
-| Where the block goes | End of the system prompt of every API request | Developer instructions of the thread |
-| Reopen / resume with unchanged definitions | Same block, once | Nothing added |
-| Reopen / resume after a role or overlay changed | The next request carries only the new block | Paseo adds one developer message with the complete new set, marked as superseding the earlier one; the original instructions stay in the conversation history |
-| Context compaction | The system prompt is re-sent with every request, so it is unaffected | Not verified in 0.2.0 |
+| | Claude Code (default config, other `CLAUDE_CONFIG_DIR`, DeepSeek-compatible endpoint) | Codex | DeepSeek Harness (trusted, with system prompt support) |
+| --- | --- | --- | --- |
+| Where the block goes | End of the system prompt of every API request | Developer instructions of the thread | End of DSH's system message (`personaSuffix`) |
+| Reopen / resume with unchanged definitions | Same block, once | Nothing added | Same block, once (each open starts a new DSH process) |
+| Reopen / resume after a role or overlay changed | The next request carries only the new block | Paseo adds one developer message with the complete new set, marked as superseding the earlier one; the original instructions stay in the conversation history | The rebuilt system message carries only the new block |
+| Context compaction | The system prompt is re-sent with every request, so it is unaffected | Not verified | Not verified |
 
 A change to an overlay applies at the agent's next open, not to a turn that is already running.
 Paseo reopens agents before their next prompt after a plugin reload or update, and
@@ -252,6 +278,10 @@ paseo plugin logs northconn
 - Git installation: `paseo plugin update northconn` (add `--ref <tag>` for a specific release).
   Paseo stages the new revision, stops the old one (which removes the managed skills) and starts
   the new one (which installs them again). If preparation fails the old version keeps running.
+- From 0.2.0: agents with a role or overlays on a provider other than Claude, Codex or a trusted
+  one now fail at their next open with an explicit error. Under 0.2.0 they ran without their
+  instructions. Move them to a supported provider or trust the provider (see
+  [Supported providers](#supported-providers)).
 - From 0.1.0: no action needed. Skills keep their names and gain `ROLE.md`; existing agents have
   no NorthConn configuration and behave as before. Overlays start empty until you create some.
 - Local folder: `git pull`, then `paseo plugin reload northconn`.
@@ -260,9 +290,12 @@ Open agents reopen before their next prompt after an upgrade.
 
 ### Roll back
 
-`paseo plugin update northconn --ref v0.1.0` (or the previous tag). Agents created with a role or
-overlays keep the `northconn` metadata, which 0.1.0 ignores, so they run without those
-instructions until you upgrade again. Overlay files are not affected.
+`paseo plugin update northconn --ref <previous tag>`. Overlay files are not affected.
+
+- To 0.2.0: the provider check goes away, so agents on providers that drop plugin instructions
+  run without them again. The trusted providers setting is ignored.
+- To 0.1.0: agents created with a role or overlays keep the `northconn` metadata, which 0.1.0
+  ignores, so they run without those instructions until you upgrade again.
 
 ## Remove
 
@@ -271,7 +304,7 @@ paseo plugin remove northconn
 ```
 
 The plugin removes its managed skills, links and state file; Paseo deletes the managed checkout
-and the plugin settings (the overlay root setting). Overlays, your own skills and provider
+and the plugin settings (the overlay root and trusted providers settings). Overlays, your own skills and provider
 configuration stay as they were. The `northconn` metadata stays on agents created with it and is
 ignored without the plugin.
 
@@ -296,6 +329,7 @@ rm -f ~/.agents/skills/.northconn-link-dirs.json
 | The NorthConn controls are missing from the composer | `paseo plugin ls northconn` shows `running`; the app and daemon are 0.21.1 or newer |
 | An overlay is not listed | The modal's invalid list and `paseo plugin logs northconn` (`overlays.discovered`); folder name, `name`, required fields, quoting, size, symlinks outside the root |
 | An agent fails with "NorthConn: ..." | The message names the role or overlay; restore it, or create a new agent without it |
+| "is not verified to deliver NorthConn instructions" | The provider is neither Claude, Codex nor trusted: use another provider, remove the role and overlays, or trust it in the settings once its installed version delivers instructions |
 | A change to an overlay is not visible | It applies at the next open: `paseo agent reload <id>`, or send the next message after a plugin reload |
 | Which instructions did an agent get? | The `composition.succeeded` log line: hashes of the role, each overlay and the block |
 
@@ -304,8 +338,10 @@ rm -f ~/.agents/skills/.northconn-link-dirs.json
 - Running agents show their NorthConn configuration read-only; it is chosen at creation.
 - Codex keeps superseded instructions in its history (see above); compaction behaviour with
   injected instructions is not verified.
-- No provider without `appendSystemPrompt` support was available to test; that path is covered
-  by unit tests only and fails explicitly.
+- Support is decided per provider id and family, not per provider plugin version: trusting a
+  provider covers whatever version of its plugin is installed later.
+- No provider reporting no `appendSystemPrompt` support was available to test; that path is
+  covered by unit tests only and fails explicitly.
 - Interaction with other plugins that also append instructions is covered by unit tests only.
 - The plugin log keeps a limited number of recent lines; copy composition evidence you need to
   keep.

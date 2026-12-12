@@ -3,7 +3,7 @@
 
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { listOverlaysRpc, listRolesRpc, previewCompositionRpc } from "../shared/contracts.ts";
+import { listOverlaysRpc, listRolesRpc, previewCompositionRpc, providerSupportRpc } from "../shared/contracts.ts";
 
 export function useRoles() {
   const listRoles = useRpc(listRolesRpc);
@@ -22,5 +22,16 @@ export function usePreview(role: string | null, overlays: readonly string[], ena
     queryFn: () => preview({ role, overlays: [...overlays], includeText: true }),
     enabled,
     staleTime: 0,
+  });
+}
+
+/** Whether NorthConn instructions reach agents on `provider`; idle while no provider is known. */
+export function useProviderSupport(provider: string | null) {
+  const support = useRpc(providerSupportRpc);
+  return useQuery({
+    queryKey: ["northconn", "provider", provider],
+    queryFn: () => support({ provider: provider ?? "" }),
+    enabled: Boolean(provider),
+    staleTime: 30_000,
   });
 }

@@ -8,7 +8,7 @@ import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { configurationValue, MAX_OVERLAYS, METADATA_KEY, readSelection } from "../shared/contracts.ts";
 import { addOverlay, moveOverlay, removeOverlay } from "../shared/selection.ts";
-import { useOverlays, usePreview, useRoles } from "./rpc.ts";
+import { useOverlays, usePreview, useRoles, useProviderSupport } from "./rpc.ts";
 
 type Theme = PluginComposerItemProps["theme"];
 
@@ -112,12 +112,19 @@ export function NorthConnModal({
   const available = (overlays.data?.overlays ?? []).filter((o) => !selection.overlays.includes(o.name));
   const roleLabel = roles.data?.roles.find((r) => r.name === selection.role)?.label ?? selection.role;
   const provider = composer.agent.provider;
+  const configured = Boolean(selection.role) || selection.overlays.length > 0;
+  const support = useProviderSupport(open && configured ? provider : null);
 
   return (
     <Modal title="NorthConn agent configuration" open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       <Modal.Content>
         <View style={{ gap: 20 }}>
           {selection.error ? <Text style={styles.danger}>{selection.error}</Text> : null}
+          {configured && support.data?.message ? (
+            <Text style={styles.danger}>
+              {readOnly ? support.data.message : `${support.data.message} The agent will not be created with this selection.`}
+            </Text>
+          ) : null}
           <Text style={styles.muted}>
             Role: {roleLabel ?? "none"}. {readOnly ? "Chosen when the agent was created; it cannot be changed here." : "Choose the role with the NorthConn role control in the composer."}
           </Text>

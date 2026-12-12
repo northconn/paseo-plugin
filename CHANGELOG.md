@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0: Provider verification and DeepSeek Harness
+
+### Fixed
+
+- An agent with a role or overlays could run without them, with no error. Paseo reports every
+  plugin provider as accepting plugin instructions, and DeepSeek Harness 0.1.0-beta.23 drops them.
+  NorthConn now accepts a configuration only on providers known to deliver it. Every other
+  provider gets an explicit error, at creation or at the next open of an existing agent.
+
+### Added
+
+- Provider support: the built-in `claude` and `codex` providers and custom providers that extend
+  them (read from the daemon configuration's `extends` chain) are always supported.
+- Settings > Plugins > NorthConn > Trusted providers: provider ids the operator confirmed deliver
+  plugin instructions, for example `deepseek-harness` with a DeepSeek Harness version that
+  applies Paseo's system prompt. Custom providers that extend a trusted one are trusted too.
+- The composer marks the Overlays control "not supported by this provider" and the NorthConn
+  modal explains why before an unsupported agent is created.
+- RPC `northconn.provider.support`.
+
+### Upgrade
+
+- From 0.2.0: agents with a role or overlays on an unsupported provider fail at their next open
+  with an explicit error instead of running without their instructions. Move them to a
+  supported provider, or trust the provider once its installed version delivers instructions.
+
 ## 0.2.0: Composable agent configuration
 
 ### Added

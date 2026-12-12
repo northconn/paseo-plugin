@@ -1,4 +1,5 @@
-// Settings > Plugins > NorthConn: where the daemon host looks for overlays.
+// Settings > Plugins > NorthConn: where the daemon host looks for overlays, and which providers
+// beyond Claude and Codex the operator trusts to deliver NorthConn instructions.
 
 import { type PluginSurfaceProps, useSettings } from "@getpaseo/plugin/client";
 import { Loading, SettingsAction, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
@@ -9,12 +10,18 @@ import { overlaySettings } from "../shared/contracts.ts";
 export function NorthConnSettings({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(overlaySettings);
   const [draft, setDraft] = useState<string | null>(null);
+  const [trustedDraft, setTrustedDraft] = useState<string | null>(null);
   const muted = { color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 };
 
   const save = useCallback(async () => {
     if (settings.status !== "ready" || draft === null) return;
     if (await settings.save({ ...settings.values, overlayRoot: draft.trim() }, settings.revision)) setDraft(null);
   }, [settings, draft]);
+
+  const saveTrusted = useCallback(async () => {
+    if (settings.status !== "ready" || trustedDraft === null) return;
+    if (await settings.save({ ...settings.values, trustedProviders: trustedDraft.trim() }, settings.revision)) setTrustedDraft(null);
+  }, [settings, trustedDraft]);
 
   if (settings.status === "loading") return <Loading />;
   return (
@@ -43,6 +50,26 @@ export function NorthConnSettings({ theme, layout }: PluginSurfaceProps) {
           </SettingsCard>
         )}
       </SettingsSection>
+      {settings.status === "ready" ? (
+        <SettingsSection title="Trusted providers">
+          <SettingsCard>
+            <SettingsInput
+              label="Other providers that deliver NorthConn instructions"
+              hint="Provider ids separated by commas, for example deepseek-harness. Claude and Codex providers are always supported."
+              initialValue={settings.values.trustedProviders}
+              placeholder="deepseek-harness"
+              onChangeText={setTrustedDraft}
+              disabled={settings.saving}
+              error={settings.saveError}
+            />
+            <SettingsAction label="Apply the provider list" actionLabel="Save" disabled={settings.saving || trustedDraft === null} onPress={saveTrusted} />
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
+      <Text style={muted}>
+        List a provider only after confirming that its installed version passes Paseo's extra instructions to the model.
+        A provider that drops them would run NorthConn agents without their role and overlays.
+      </Text>
       <Text style={muted}>
         The plugin only reads this folder. Each overlay is a folder named after its id containing OVERLAY.md. Overlays are
         never copied, changed or removed by the plugin.
