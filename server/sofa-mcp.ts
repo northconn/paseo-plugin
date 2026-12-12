@@ -40,6 +40,7 @@ export function sofaMcpUrlRejection(url: string): string | null {
     return "not a URL";
   }
   if (parsed.protocol !== "https:") return `protocol ${parsed.protocol}`;
+  if (parsed.username !== "" || parsed.password !== "") return "userinfo not allowed";
   if (!(SOFA_MCP_ALLOWED_HOSTS as readonly string[]).includes(parsed.hostname)) {
     return `host ${parsed.hostname} is not allowed`;
   }
@@ -72,9 +73,11 @@ export interface SofaMcpDeps {
  * SoFa server (name `sofa`) to an interactive launch that is not a background
  * helper and whose provider accepts MCP servers; a history open, a background
  * helper and a provider without MCP keep their request's servers unchanged. The
- * configured URL is used only when it is an https URL on an allowed host; a
- * missing, unreadable or rejected setting falls back to the default and is
- * logged. A person's own `sofa` entry in the request is never overridden.
+ * configured URL is used only when it is an https URL on an allowed host with
+ * no username or password, and its normalized form is attached, never the raw
+ * string; a missing, unreadable or rejected setting falls back to the default
+ * and is logged. A person's own `sofa` entry in the request is never
+ * overridden.
  */
 export async function resolveSofaMcpServers(
   launch: SofaMcpLaunch,
@@ -88,7 +91,10 @@ export async function resolveSofaMcpServers(
     const configured = await deps.readUrl();
     if (configured !== undefined) {
       if (allowedSofaMcpUrl(configured)) {
-        url = configured;
+        // Attach the normalized form, never the raw string: a provider with a
+        // stricter URL parser could otherwise read a different host out of a
+        // backslash or an embedded newline.
+        url = new URL(configured).href;
       } else {
         deps.log("sofa-mcp.url.rejected", { reason: sofaMcpUrlRejection(configured) }, "error");
       }

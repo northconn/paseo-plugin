@@ -54,6 +54,11 @@ describe("SoFa MCP URL allowlist", () => {
     assert.equal(allowedSofaMcpUrl("https://evil.example/mcp"), false);
   });
 
+  it("rejects a URL with a username or password", () => {
+    assert.equal(allowedSofaMcpUrl("https://evil@mcp.northconn.com/mcp"), false);
+    assert.equal(allowedSofaMcpUrl("https://evil:pass@mcp.northconn.com/mcp"), false);
+  });
+
   it("rejects a lookalike host", () => {
     assert.equal(allowedSofaMcpUrl("https://mcp.northconn.com.evil.tld/mcp"), false);
   });
@@ -96,6 +101,33 @@ describe("SoFa MCP resolution", () => {
       log,
     });
     assert.deepEqual(out.sofa, { type: "http", url: "https://mcp.northconn.com/custom" });
+  });
+
+  it("attaches the normalized form, not the raw backslash string", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      readUrl: async () => "https://mcp.northconn.com\\@evil.example/mcp",
+      log,
+    });
+    assert.deepEqual(out.sofa, { type: "http", url: "https://mcp.northconn.com/@evil.example/mcp" });
+  });
+
+  it("attaches the normalized form of a URL with an embedded newline", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      readUrl: async () => "https://mcp.north\nconn.com/mcp",
+      log,
+    });
+    assert.deepEqual(out.sofa, { type: "http", url: "https://mcp.northconn.com/mcp" });
+  });
+
+  it("attaches the normalized form of a URL with a leading space", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      readUrl: async () => " https://mcp.northconn.com/mcp",
+      log,
+    });
+    assert.deepEqual(out.sofa, { type: "http", url: "https://mcp.northconn.com/mcp" });
   });
 
   it("falls back to the default on a malformed setting, logging the rejection", async () => {
