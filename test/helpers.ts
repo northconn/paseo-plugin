@@ -28,3 +28,12 @@ export async function userLink(link: string, target: string): Promise<void> {
 
 export const read = (p: string) => readFile(p, "utf8");
 export const list = async (dir: string) => (await readdir(dir)).sort();
+
+export function overlayText(name: string, body = `${name} instructions`, extra = ""): string {
+  return `---\nname: ${name}\nlabel: "${name.toUpperCase()} label"\ndescription: "About ${name}"\n${extra}---\n\n${body}\n`;
+}
+
+export async function writeOverlay(root: string, name: string, text = overlayText(name)): Promise<void> {
+  await mkdir(path.join(root, name), { recursive: true });
+  await writeFile(path.join(root, name, "OVERLAY.md"), text);
+}
