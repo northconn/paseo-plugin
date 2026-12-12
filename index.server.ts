@@ -6,6 +6,8 @@ import {
   overlaySettings,
   previewCompositionRpc,
   providerSupportRpc,
+  SOFA_MCP_DEFAULT_URL,
+  sofaMcpSettings,
 } from "./shared/contracts.ts";
 import { appendOnce, createAgentHooks, type SupportLookup } from "./server/agent-hooks.ts";
 import { CompositionError, compose } from "./server/composition.ts";
@@ -17,6 +19,7 @@ import { listOverlays } from "./server/overlays.ts";
 import { createSkillManager } from "./server/manager.ts";
 import { parseTrustedProviders, providerSupport, unsupportedMessage } from "./server/providers.ts";
 import { listRoles } from "./server/roles.ts";
+import { attachSofaMcp } from "./server/sofa-mcp.ts";
 
 const CONFIG_TIMEOUT_MS = 10_000;
 
@@ -35,6 +38,7 @@ export default function contribute(server: PluginServerContext) {
   const home = homedir();
   const log = createLogger();
   const settings = server.registerSettings(overlaySettings);
+  const sofaMcp = server.registerSettings(sofaMcpSettings);
 
   /** The operator's trusted providers; invalid settings trust nothing beyond the built-ins. */
   const trustedProviders = async () => {
@@ -84,9 +88,27 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     // Role and overlay instructions: throws (failing the open) when a configured agent cannot get them.
+    // The provider refusal inside contribution() runs first: an agent whose
+    // provider is not verified throws here and never gets the SoFa attachment.
     const text = await hooks.contribution(request, supportFrom(paseo));
-    if (text === null) return undefined;
-    return { ...request, appendSystemPrompt: appendOnce(request.appendSystemPrompt, text) };
+
+    // SoFa's MCP server, attached to every launch whose provider accepts MCP
+    // servers. The URL is a plugin setting; the CLI runs SoFa's OAuth itself,
+    // so no token or credential is injected.
+    let mcpServers = request.mcpServers;
+    if (request.capabilities.mcpServers) {
+      let url = SOFA_MCP_DEFAULT_URL;
+      try {
+        const state = await withTimeout(sofaMcp.read(), CONFIG_TIMEOUT_MS);
+        if (state.status === "ready" && state.values.url) url = state.values.url;
+      } catch (error) {
+        log("sofa-mcp.settings.failed", { provider: request.provider, message: String(error) }, "error");
+      }
+      mcpServers = attachSofaMcp(request.mcpServers, url);
+    }
+
+    if (text === null) return { ...request, mcpServers };
+    return { ...request, appendSystemPrompt: appendOnce(request.appendSystemPrompt, text), mcpServers };
   });
 
   server.handle(providerSupportRpc, async ({ provider }, { paseo }) => {

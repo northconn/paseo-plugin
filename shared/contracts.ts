@@ -129,3 +129,14 @@ export const overlaySettings = defineSettings({
     trustedProviders: z.string().max(2000).default(""),
   }),
 });
+
+/** The default URL of SoFa's MCP server, attached to every agent that accepts MCP servers. */
+export const SOFA_MCP_DEFAULT_URL = "https://mcp.northconn.com/mcp";
+
+/** Host-scope plugin setting for the SoFa MCP server URL (HTTP transport; OAuth by the client). */
+export const sofaMcpSettings = defineSettings({
+  id: "sofa-mcp",
+  scope: "host",
+  version: 1,
+  schema: z.object({ url: z.string().url().default(SOFA_MCP_DEFAULT_URL) }),
+});
