@@ -21,7 +21,8 @@ From 0.3.0: `paseo plugin update northconn` (or `--ref v0.3.1`). No configuratio
 
 ### Rollback
 
-`paseo plugin update northconn --ref v0.3.0`. The `sofa-mcp` setting is ignored by 0.3.0.
+`paseo plugin update northconn --ref v0.3.0`. The `sofa-mcp` setting is ignored by 0.3.0. An agent
+already running keeps its `sofa` server until its next open.
 
 ## 0.3.0: Provider verification and DeepSeek Harness
 
