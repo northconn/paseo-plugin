@@ -4,7 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { configurationValue, METADATA_KEY, readSelection } from "../shared/contracts.ts";
-import { appendOnce, createAgentHooks, type OpenRequest } from "../server/agent-hooks.ts";
+import { appendOnce, createAgentHooks, type OpenRequest, type SupportLookup } from "../server/agent-hooks.ts";
 import { CompositionError, compose, readConfiguration } from "../server/composition.ts";
 import type { LogFields } from "../server/log.ts";
 import { resolveOverlayRoot } from "../server/overlay-root.ts";
@@ -29,12 +29,19 @@ afterEach(() => cleanup());
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const meta = (value: unknown) => ({ [METADATA_KEY]: value, "other.plugin": { keep: true } });
 const config = (role: string | null, overlays: string[]) => meta({ schemaVersion: 1, role, overlays });
-const hooks = () =>
-  createAgentHooks({
+const supported: SupportLookup = async (provider) => ({ provider, family: "claude", supported: true });
+const hooks = (support: SupportLookup = supported) => {
+  const h = createAgentHooks({
     overlayRoot: async () => root,
     pluginVersion: "0.2.0-test",
     log: (event, fields = {}, level = "info") => logs.push({ event, fields, level }),
   });
+  return {
+    contribution: (request: OpenRequest) => h.contribution(request, support),
+    validateCreate: (metadata: Record<string, unknown> | undefined, provider = "claude-x") =>
+      h.validateCreate(metadata, provider, support),
+  };
+};
 const open = (metadata: Record<string, unknown>, over: Partial<OpenRequest> = {}): OpenRequest => ({
   agentId: "agent-1",
   provider: "claude-x",
@@ -191,6 +198,32 @@ describe("agent hooks", () => {
 
   it("does not fail an unconfigured agent on a provider without support", async () => {
     assert.equal(await hooks().contribution(open({}, { capabilities: { appendSystemPrompt: false } })), null);
+  });
+
+  it("fails the open on a provider not verified to deliver instructions, even when Paseo reports support", async () => {
+    const refuse: SupportLookup = async (provider) => ({ provider, family: provider, supported: false });
+    await assert.rejects(
+      hooks(refuse).contribution(open(config("engineer", ["host"]), { provider: "deepseek-harness" })),
+      /^Error: NorthConn: the provider "deepseek-harness" is not verified to deliver NorthConn instructions/,
+    );
+    assert.equal(logs[0].event, "provider.unsupported");
+    assert.equal(logs[0].fields.provider, "deepseek-harness");
+  });
+
+  it("rejects a creation on an unverified provider before composing, and ignores unconfigured agents", async () => {
+    let asked = 0;
+    const refuse: SupportLookup = async (provider) => (asked++, { provider, family: provider, supported: false });
+    await assert.rejects(hooks(refuse).validateCreate(config("engineer", []), "pi"), /NorthConn: the provider "pi" is not verified/);
+    assert.equal(logs[0].event, "provider.unsupported");
+    await hooks(refuse).validateCreate({}, "pi");
+    assert.equal(await hooks(refuse).contribution(open({}, { provider: "pi" })), null);
+    assert.equal(asked, 1, "the configuration is only read for configured agents");
+  });
+
+  it("fails closed when the provider support cannot be determined", async () => {
+    const broken: SupportLookup = async () => { throw new Error("config unavailable"); };
+    await assert.rejects(hooks(broken).validateCreate(config("engineer", []), "claude-x"), /config unavailable/);
+    await assert.rejects(hooks(broken).contribution(open(config("engineer", []))), /config unavailable/);
   });
 
   it("fails the open on an invalid stored configuration", async () => {

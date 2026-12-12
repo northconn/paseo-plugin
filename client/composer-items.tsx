@@ -7,13 +7,16 @@
 // and stores on the agent. Provider, model and profile controls are untouched, so changing them
 // does not reset the selection. In a running agent's composer the selection is read-only: the
 // Role control shows the stored configuration and opens the same modal without editing.
+//
+// When a selection is made on a provider that is not verified to deliver NorthConn instructions,
+// the Overlays control and the modal say so before the agent is created (the daemon refuses it).
 
 import { type PluginComposerItemProps, useComposer } from "@getpaseo/plugin/client";
 import { Action, Select, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useState } from "react";
 import { configurationValue, METADATA_KEY, readSelection } from "../shared/contracts.ts";
 import { NorthConnModal } from "./northconn-modal.tsx";
-import { useRoles } from "./rpc.ts";
+import { useProviderSupport, useRoles } from "./rpc.ts";
 
 const NONE = "none";
 
@@ -77,11 +80,16 @@ export function RoleItem(props: PluginComposerItemProps) {
 export function OverlaysItem(props: PluginComposerItemProps) {
   const composer = useComposer();
   const [open, setOpen] = useState(false);
+  const selection = readSelection(composer.agent.metadata);
+  const configured = Boolean(selection.role) || selection.overlays.length > 0;
+  const support = useProviderSupport(composer.context === "agent" || !configured ? null : composer.agent.provider);
   if (composer.context === "agent") return null;
-  const count = readSelection(composer.agent.metadata).overlays.length;
+  const count = selection.overlays.length;
+  const unsupported = configured && support.data?.supported === false;
+  const title = `${count ? `Overlays · ${count}` : "Overlays"}${unsupported ? " · not supported by this provider" : ""}`;
   return (
     <>
-      <Action title={count ? `Overlays · ${count}` : "Overlays"} icon="Layers" onPress={() => setOpen(true)} />
+      <Action title={title} icon={unsupported ? "TriangleAlert" : "Layers"} onPress={() => setOpen(true)} />
       <NorthConnModal {...props} open={open} onClose={() => setOpen(false)} readOnly={false} />
     </>
   );

@@ -104,6 +104,18 @@ export const previewCompositionRpc = defineRpc({
 });
 
 /** Host-scope plugin settings. An empty overlayRoot means ~/.agents/overlays on the daemon host. */
+/** Whether NorthConn instructions reach agents on a provider (see server/providers.ts). */
+export const providerSupportRpc = defineRpc({
+  name: "northconn.provider.support",
+  input: z.object({ provider: z.string().min(1).max(200) }),
+  output: z.object({
+    provider: z.string(),
+    family: z.string(),
+    supported: z.boolean(),
+    message: z.string().nullable(),
+  }),
+});
+
 export const overlaySettings = defineSettings({
   id: "overlays",
   scope: "host",
