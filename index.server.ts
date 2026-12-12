@@ -15,7 +15,7 @@ import { createLogger } from "./server/log.ts";
 import { resolveOverlayRoot } from "./server/overlay-root.ts";
 import { listOverlays } from "./server/overlays.ts";
 import { createSkillManager } from "./server/manager.ts";
-import { providerSupport, unsupportedMessage } from "./server/providers.ts";
+import { parseTrustedProviders, providerSupport, unsupportedMessage } from "./server/providers.ts";
 import { listRoles } from "./server/roles.ts";
 
 const CONFIG_TIMEOUT_MS = 10_000;
@@ -30,16 +30,23 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 type Paseo = Parameters<Parameters<PluginServerContext["handle"]>[1]>[1]["paseo"];
 
-/** Provider support from the live daemon configuration; a failure to read it fails closed. */
-const supportFrom = (paseo: Paseo): SupportLookup => async (provider) => {
-  const { config } = await withTimeout(paseo.config.get(), CONFIG_TIMEOUT_MS);
-  return providerSupport(provider, config);
-};
 
 export default function contribute(server: PluginServerContext) {
   const home = homedir();
   const log = createLogger();
   const settings = server.registerSettings(overlaySettings);
+
+  /** The operator's trusted providers; invalid settings trust nothing beyond the built-ins. */
+  const trustedProviders = async () => {
+    const state = await settings.read();
+    return state.status === "ready" ? parseTrustedProviders(state.values.trustedProviders) : [];
+  };
+
+  /** Provider support from the live daemon configuration; a failure to read it fails closed. */
+  const supportFrom = (paseo: Paseo): SupportLookup => async (provider) => {
+    const { config } = await withTimeout(paseo.config.get(), CONFIG_TIMEOUT_MS);
+    return providerSupport(provider, config, await trustedProviders());
+  };
 
   const overlayRoot = async () => {
     const state = await settings.read();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { providerFamily, providerId, providerSupport, unsupportedMessage, VERIFIED_FAMILIES } from "../server/providers.ts";
+import { parseTrustedProviders, providerFamily, providerId, providerSupport, unsupportedMessage, VERIFIED_FAMILIES } from "../server/providers.ts";
 
 const daemonConfig = {
   providers: {
@@ -58,5 +58,23 @@ describe("providers", () => {
     const message = unsupportedMessage("deepseek-harness");
     assert.match(message, /"deepseek-harness"/);
     assert.match(message, /claude and codex/);
+  });
+
+  it("parses the trusted providers setting", () => {
+    assert.deepEqual(parseTrustedProviders(""), []);
+    assert.deepEqual(parseTrustedProviders(" deepseek-harness, pi\nopencode  pi "), ["deepseek-harness", "pi", "opencode"]);
+  });
+
+  it("supports trusted providers and providers that extend a trusted one", () => {
+    const config = { providers: { "dsh-alt": { extends: "deepseek-harness" } } };
+    assert.equal(providerSupport("deepseek-harness", config).supported, false);
+    assert.equal(providerSupport("deepseek-harness", config, ["deepseek-harness"]).supported, true);
+    assert.equal(providerSupport('deepseek-harness/["a","b"]', config, ["deepseek-harness"]).supported, true);
+    assert.equal(providerSupport("dsh-alt", config, ["deepseek-harness"]).supported, true);
+    assert.equal(providerSupport("pi", config, ["deepseek-harness"]).supported, false);
+  });
+
+  it("mentions the trusted providers setting in the refusal", () => {
+    assert.match(unsupportedMessage("pi"), /Trusted providers/);
   });
 });

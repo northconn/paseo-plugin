@@ -9,6 +9,10 @@
 // A provider's family is the root of its `extends` chain in the daemon configuration
 // (`paseo.config.get()`), so custom providers such as one extending `claude` with its own
 // CLAUDE_CONFIG_DIR inherit the family of the built-in they extend. Only `extends` is read.
+//
+// Plugins cannot see which version of another provider plugin is installed, so a provider plugin
+// that does deliver instructions (DeepSeek Harness with system prompt support) is accepted only
+// when the operator lists it in the `trustedProviders` setting.
 
 /** Provider families verified to deliver `appendSystemPrompt` to the model. */
 export const VERIFIED_FAMILIES: readonly string[] = ["claude", "codex"];
@@ -43,19 +47,29 @@ export function providerFamily(id: string, providers: Record<string, unknown>): 
   return current;
 }
 
-/** Whether `provider` belongs to a verified family, given the daemon configuration. */
-export function providerSupport(provider: string, daemonConfig: unknown): ProviderSupport {
+/** The operator's `trustedProviders` setting as a list of ids. */
+export function parseTrustedProviders(value: string): string[] {
+  return [...new Set(value.split(/[\s,]+/).map((id) => id.trim()).filter(Boolean))];
+}
+
+/**
+ * Whether `provider` delivers NorthConn instructions: it belongs to a verified family, or the
+ * operator trusts it (or the family it extends).
+ */
+export function providerSupport(provider: string, daemonConfig: unknown, trusted: readonly string[] = []): ProviderSupport {
   const id = providerId(provider);
   const providers = record(record(daemonConfig)?.providers) ?? {};
   const family = providerFamily(id, providers);
-  return { provider: id, family, supported: VERIFIED_FAMILIES.includes(family) };
+  const supported = VERIFIED_FAMILIES.includes(family) || trusted.includes(id) || trusted.includes(family);
+  return { provider: id, family, supported };
 }
 
 export function unsupportedMessage(provider: string): string {
   return (
     `the provider "${provider}" is not verified to deliver NorthConn instructions, so an agent on it ` +
     `would run without its role and overlays. NorthConn roles and overlays are supported on ` +
-    `${VERIFIED_FAMILIES.join(" and ")} providers (including custom providers that extend them). ` +
-    `Choose one of those, or remove the NorthConn role and overlays.`
+    `${VERIFIED_FAMILIES.join(" and ")} providers (including custom providers that extend them), and on ` +
+    `providers listed under "Trusted providers" in the NorthConn settings. Choose one of those, or ` +
+    `remove the NorthConn role and overlays.`
   );
 }

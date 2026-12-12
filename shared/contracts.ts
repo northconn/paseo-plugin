@@ -120,5 +120,12 @@ export const overlaySettings = defineSettings({
   id: "overlays",
   scope: "host",
   version: 1,
-  schema: z.object({ overlayRoot: z.string().default("") }),
+  schema: z.object({
+    overlayRoot: z.string().default(""),
+    /**
+     * Provider ids, beyond the built-in Claude and Codex families, that the operator confirmed
+     * deliver plugin instructions. Separated by commas, spaces or new lines.
+     */
+    trustedProviders: z.string().max(2000).default(""),
+  }),
 });
