@@ -32,8 +32,11 @@ export function sofaMcpEntry(url: string): McpServerConfig {
 
 /**
  * Attaches the SoFa MCP server under the name `sofa`, leaving every other
- * server untouched. A caller's own `sofa` entry wins, so the plugin never
- * overrides a server the person configured themselves.
+ * server untouched. Defensive: Paseo 0.21.x always hands a plugin an empty
+ * `mcpServers` map, so the guard below never sees an entry. If a later daemon
+ * passes existing servers, a `sofa` from another plugin fails the open (Paseo
+ * refuses the name collision), and against a `sofa` in the CLI's own
+ * configuration the provider decides which entry wins.
  */
 export function attachSofaMcp(mcpServers: McpServers, url: string): Record<string, McpServerConfig> {
   if (mcpServers.sofa) return { ...mcpServers };
@@ -87,8 +90,8 @@ export interface SofaMcpDeps {
  * configured URL is used only when it is an https URL on an allowed host with
  * no username or password, and its normalized form is attached, never the raw
  * string; a missing, unreadable or rejected setting falls back to the default
- * and is logged. A person's own `sofa` entry in the request is never
- * overridden.
+ * and is logged. A `sofa` entry already in the request is kept rather than
+ * replaced; that guard is defensive, since 0.21.x always passes an empty map.
  */
 export async function resolveSofaMcpServers(
   launch: SofaMcpLaunch,
