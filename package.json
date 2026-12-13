@@ -1,7 +1,7 @@
 {
   "name": "@northconn/paseo-plugin",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "NorthConn Paseo plugin: composable agent roles, local operational overlays and shared skills for Claude Code and Codex",
   "type": "module",
   "files": [

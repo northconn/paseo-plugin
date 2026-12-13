@@ -16,6 +16,15 @@ type McpServers = PluginSessionOpenRequest["mcpServers"];
  */
 export const SOFA_MCP_ALLOWED_HOSTS = ["mcp.northconn.com"] as const;
 
+/**
+ * Provider families that receive the SoFa MCP server. SoFa's server requires OAuth, which the
+ * client must run itself: Claude Code and Codex do, and DeepSeek Harness does not, and it
+ * rejects the whole session when an MCP server fails to connect. A provider outside these
+ * families (a trusted provider included: trust covers instruction delivery, not OAuth) keeps
+ * its servers unchanged.
+ */
+export const SOFA_MCP_FAMILIES: readonly string[] = ["claude", "codex"];
+
 /** The SoFa MCP server entry: an HTTP transport; the CLI runs SoFa's OAuth itself. */
 export function sofaMcpEntry(url: string): McpServerConfig {
   return { type: "http", url };
@@ -65,6 +74,8 @@ export interface SofaMcpLaunch {
 export interface SofaMcpDeps {
   /** Reads the configured URL; undefined means "no override, use the default". May throw. */
   readUrl(): Promise<string | undefined>;
+  /** The launch provider's family (see providers.ts); read only when the server would attach. May throw. */
+  family(): Promise<string>;
   log: Logger;
 }
 
@@ -84,6 +95,19 @@ export async function resolveSofaMcpServers(
   deps: SofaMcpDeps,
 ): Promise<Record<string, McpServerConfig>> {
   if (launch.purpose === "history" || launch.background || !launch.acceptsMcpServers) {
+    return launch.mcpServers;
+  }
+  let family: string;
+  try {
+    family = await deps.family();
+  } catch (error) {
+    // Without the family the server could reach a client that cannot run its OAuth and
+    // would then fail the whole session, so it is left off for this launch.
+    deps.log("sofa-mcp.family.failed", { message: String((error as Error)?.message ?? error) }, "error");
+    return launch.mcpServers;
+  }
+  if (!SOFA_MCP_FAMILIES.includes(family)) {
+    deps.log("sofa-mcp.skipped", { family });
     return launch.mcpServers;
   }
   let url = SOFA_MCP_DEFAULT_URL;
