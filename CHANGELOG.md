@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.2: SoFa MCP server only for Claude and Codex providers
+
+### Fixed
+
+- A DeepSeek Harness agent could no longer open, start or receive messages: the app showed
+  "Internal error" (`agent_refresh_failed`). 0.3.1 attached the `sofa` server to every provider
+  that accepts MCP servers, but SoFa's server requires OAuth, which DeepSeek Harness cannot run,
+  and DeepSeek Harness rejects the whole session when an MCP server fails to connect.
+  The `sofa` server now goes only to providers of the `claude` and `codex` families (custom
+  providers that extend them included). Every other provider keeps its MCP servers unchanged,
+  a provider listed under "Trusted providers" included: that setting covers role and overlay
+  delivery, not OAuth.
+- When the provider's family cannot be read (the daemon configuration does not answer within
+  10 seconds), the launch gets no `sofa` server and the plugin logs `sofa-mcp.family.failed`.
+
+### Upgrade
+
+From 0.3.1: `paseo plugin update northconn` (or `--ref v0.3.2`). A DeepSeek Harness agent that
+failed under 0.3.1 opens again at its next open; nothing in it needs repair.
+
+### Rollback
+
+`paseo plugin update northconn --ref v0.3.1` brings back the failure above for DeepSeek Harness
+agents. `--ref v0.3.0` removes the `sofa` server from every agent at its next open.
+
 ## 0.3.1: SoFa MCP server attachment
 
 ### Added

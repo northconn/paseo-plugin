@@ -93,11 +93,14 @@ export default function contribute(server: PluginServerContext) {
     // not a background helper and whose provider accepts MCP servers; the URL is
     // a plugin setting, accepted only when it is an https URL on an allowed host,
     // and the CLI runs SoFa's OAuth itself, so no token or credential is injected.
+    // Only claude and codex providers get it: they run SoFa's OAuth (sofa-mcp.ts).
+    const support = supportFrom(paseo);
     return openWithSofaMcp(request, {
-      contribution: (req, support) => hooks.contribution(req, support),
-      support: supportFrom(paseo),
+      contribution: (req, lookup) => hooks.contribution(req, lookup),
+      support,
       resolveMcpServers: (sofa) =>
         resolveSofaMcpServers(sofa, {
+          family: async () => (await support(request.provider)).family,
           readUrl: async () => {
             const state = await withTimeout(sofaMcp.read(), CONFIG_TIMEOUT_MS);
             if (state.status !== "ready") return undefined;
