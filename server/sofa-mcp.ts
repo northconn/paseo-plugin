@@ -10,9 +10,10 @@ type McpServerConfig = PluginSessionOpenRequest["mcpServers"][string];
 type McpServers = PluginSessionOpenRequest["mcpServers"];
 
 /**
- * Hosts the sofa-mcp setting may point at. A configured URL is accepted only
- * when it is an https URL on one of these hosts; anything else is logged and
- * the default URL is used.
+ * Hosts the sofa-mcp host-scope setting may point at. A configured setting URL
+ * is accepted only when it is an https URL on one of these hosts; anything else
+ * is logged and the default URL is used. Not applied to `SOFA_MCP_URL`, which
+ * the installation's chart sets.
  */
 export const SOFA_MCP_ALLOWED_HOSTS = ["mcp.northconn.com"] as const;
 
@@ -64,6 +65,23 @@ export function allowedSofaMcpUrl(url: string): boolean {
   return sofaMcpUrlRejection(url) === null;
 }
 
+/**
+ * Why `url` is not an acceptable installation URL from `SOFA_MCP_URL`, or null
+ * when it is. The installation's chart sets it, so the host allowlist does not
+ * apply: any https host without userinfo is accepted.
+ */
+export function sofaMcpEnvUrlRejection(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "not a URL";
+  }
+  if (parsed.protocol !== "https:") return `protocol ${parsed.protocol}`;
+  if (parsed.username !== "" || parsed.password !== "") return "userinfo not allowed";
+  return null;
+}
+
 /** What the SoFa MCP part of `agent.open.before` needs to know about the launch. */
 export interface SofaMcpLaunch {
   purpose: "interactive" | "history";
@@ -75,6 +93,8 @@ export interface SofaMcpLaunch {
 }
 
 export interface SofaMcpDeps {
+  /** Reads the installation URL from the daemon environment (`SOFA_MCP_URL`); undefined or empty means unset. May throw. */
+  readEnvUrl?(): Promise<string | undefined> | string | undefined;
   /** Reads the configured URL; undefined means "no override, use the default". May throw. */
   readUrl(): Promise<string | undefined>;
   /** The launch provider's family (see providers.ts); read only when the server would attach. May throw. */
@@ -82,16 +102,27 @@ export interface SofaMcpDeps {
   log: Logger;
 }
 
+/** Loggers that already recorded that SOFA_MCP_URL wins over the host-scope setting. */
+const envOverrideLogged = new WeakSet<Logger>();
+
 /**
  * The SoFa MCP part of `agent.open.before`, testable on its own. Attaches the
  * SoFa server (name `sofa`) to an interactive launch that is not a background
  * helper and whose provider accepts MCP servers; a history open, a background
- * helper and a provider without MCP keep their request's servers unchanged. The
+ * helper and a provider without MCP keep their request's servers unchanged.
+ *
+ * `SOFA_MCP_URL` (read through `readEnvUrl`) comes first: when it is set and
+ * non-empty, it is the only URL considered, the host allowlist does not apply,
+ * and the host-scope setting is not read (logged once per logger on first use).
+ * It must be an https URL with no username or password, and its normalized
+ * form is attached, never the raw string; any other value attaches no `sofa`
+ * server for the launch and is logged, never falling back to the setting or the
+ * default. When the env is unset or empty, today's behavior stays: the
  * configured URL is used only when it is an https URL on an allowed host with
- * no username or password, and its normalized form is attached, never the raw
- * string; a missing, unreadable or rejected setting falls back to the default
- * and is logged. A `sofa` entry already in the request is kept rather than
- * replaced; that guard is defensive, since 0.21.x always passes an empty map.
+ * no username or password, and its normalized form is attached; a missing,
+ * unreadable or rejected setting falls back to the default and is logged. A
+ * `sofa` entry already in the request is kept rather than replaced; that guard
+ * is defensive, since 0.21.x always passes an empty map.
  */
 export async function resolveSofaMcpServers(
   launch: SofaMcpLaunch,
@@ -112,6 +143,33 @@ export async function resolveSofaMcpServers(
   if (!SOFA_MCP_FAMILIES.includes(family)) {
     deps.log("sofa-mcp.skipped", { family });
     return launch.mcpServers;
+  }
+  let envUrl: string | undefined;
+  if (deps.readEnvUrl) {
+    try {
+      envUrl = await deps.readEnvUrl();
+    } catch (error) {
+      deps.log("sofa-mcp.env.failed", { message: String((error as Error)?.message ?? error) }, "error");
+      return launch.mcpServers;
+    }
+  }
+  if (envUrl !== undefined && envUrl !== "") {
+    if (!envOverrideLogged.has(deps.log)) {
+      envOverrideLogged.add(deps.log);
+      let hostname: string | null = null;
+      try {
+        hostname = new URL(envUrl).hostname || null;
+      } catch {
+        // The rejection log below carries the reason; never log the raw value.
+      }
+      deps.log("sofa-mcp.env.overrides-setting", { hostname });
+    }
+    const rejection = sofaMcpEnvUrlRejection(envUrl);
+    if (rejection !== null) {
+      deps.log("sofa-mcp.env.rejected", { reason: rejection }, "error");
+      return launch.mcpServers;
+    }
+    return attachSofaMcp(launch.mcpServers, new URL(envUrl).href);
   }
   let url = SOFA_MCP_DEFAULT_URL;
   try {

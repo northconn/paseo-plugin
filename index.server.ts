@@ -101,6 +101,7 @@ export default function contribute(server: PluginServerContext) {
       resolveMcpServers: (sofa) =>
         resolveSofaMcpServers(sofa, {
           family: async () => (await support(request.provider)).family,
+          readEnvUrl: async () => process.env.SOFA_MCP_URL,
           readUrl: async () => {
             const state = await withTimeout(sofaMcp.read(), CONFIG_TIMEOUT_MS);
             if (state.status !== "ready") return undefined;
