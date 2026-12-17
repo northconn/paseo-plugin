@@ -225,6 +225,30 @@ DeepSeek Harness provider plugin that applies Paseo's system prompt (it adds the
 that version is installed. Releases up to 0.1.0-beta.23 drop the instructions, so do not trust
 the provider with them.
 
+## SoFa MCP server
+
+The plugin attaches SoFa's MCP server (`sofa`, HTTP transport, OAuth run by the CLI) to
+interactive agent launches on the `claude` and `codex` provider families. A history open, a
+background helper, a provider that does not accept MCP servers and every other provider
+(DeepSeek Harness included) get no `sofa` server.
+
+The URL comes from the installation first:
+
+- **`SOFA_MCP_URL` in the daemon's environment** (set by a SoFa host's chart and read by the
+  plugin server with `process.env`) is authoritative when set and non-empty. It must be an
+  `https://` URL with no username or password; the host allowlist does not apply, and its
+  normalized form is attached. An invalid value (for example `http://`, userinfo or garbage)
+  attaches **no** `sofa` server and logs `sofa-mcp.env.rejected` with the reason; it never falls
+  back to the setting or the default. When the env is set, the `sofa-mcp` host-scope setting is
+  ignored, logged once as `sofa-mcp.env.overrides-setting`.
+- **Without `SOFA_MCP_URL`** (unset or empty), workstations keep the setting: Settings > Plugins
+  > NorthConn > `sofa-mcp` URL, accepted only when it is an `https://` URL on
+  `mcp.northconn.com` with no username or password; otherwise the default
+  `https://mcp.northconn.com/mcp` is used and the rejection is logged. A setting value may be
+  normalized before attachment; a person's own `sofa` entry in the request is never overridden.
+
+Logs record only ids, reasons and the URL hostname, never the full URL with a query.
+
 ## Sessions, reopening and providers
 
 | | Claude Code (default config, other `CLAUDE_CONFIG_DIR`, DeepSeek-compatible endpoint) | Codex | DeepSeek Harness (trusted, with system prompt support) |
@@ -244,10 +268,12 @@ start a new agent.
 The plugin writes one JSON object per line to its log (`paseo plugin logs northconn`, or
 Settings > Plugins > Logs). Events: `roles.discovered`, `overlays.discovered`,
 `configuration.validated`, `configuration.rejected`, `composition.succeeded`,
-`composition.failed`, `provider.unsupported`, `skills.sync`, `settings.invalid`. A composition
-records the agent id, plugin version, provider, reason, role, overlay ids, SHA-256 of the role,
-of each overlay and of the composed block, and its length. Logs never contain instruction text,
-environment values or credentials.
+`composition.failed`, `provider.unsupported`, `skills.sync`, `settings.invalid`,
+`sofa-mcp.env.overrides-setting`, `sofa-mcp.env.rejected`, `sofa-mcp.url.rejected`,
+`sofa-mcp.settings.failed`, `sofa-mcp.family.failed`, `sofa-mcp.skipped`. A composition records
+the agent id, plugin version, provider, reason, role, overlay ids, SHA-256 of the role, of each
+overlay and of the composed block, and its length. Logs never contain instruction text,
+environment values (the SoFa MCP URL hostname is the only exception), or credentials.
 
 ## Privacy
 

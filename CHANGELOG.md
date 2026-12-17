@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.3: the SoFa MCP server takes the installation's URL
+
+### Fixed
+
+- On a host whose installation MCP URL is not production (`https://mcp.northconn.com/mcp`), the
+  `sofa` server the plugin attached to every Claude and Codex launch pointed at production. The
+  plugin now reads `SOFA_MCP_URL` from the daemon environment (set by the host chart) and uses
+  it first: any `https://` host is accepted without the workstation allowlist, with no username
+  or password, attached in its normalized form. An invalid env value attaches no `sofa` server
+  and logs `sofa-mcp.env.rejected` with the reason; it never falls back to the setting or the
+  default. When the env is set, the host-scope `sofa-mcp` setting is ignored (logged once as
+  `sofa-mcp.env.overrides-setting`).
+- Without `SOFA_MCP_URL` (unset or empty), workstation behavior is unchanged: the `sofa-mcp`
+  setting with its `mcp.northconn.com` allowlist, else the default. Logs carry only ids, reasons
+  and the URL hostname, never the full URL with a query.
+
+### Upgrade
+
+From 0.3.2: `paseo plugin update northconn` (or `--ref v0.3.3`). No configuration change is
+needed. A host already setting `SOFA_MCP_URL` starts attaching the installation's URL at its
+agents' next open; the first-start `sofa-mcp` setting stays as a fallback for workstations.
+
+### Rollback
+
+`paseo plugin update northconn --ref v0.3.2` restores the production-only attachment on
+non-production hosts.
+
 ## 0.3.2: SoFa MCP server only for Claude and Codex providers
 
 ### Fixed

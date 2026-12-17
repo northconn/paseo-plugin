@@ -268,3 +268,161 @@ describe("SoFa MCP resolution", () => {
     assert.equal(reads, 0);
   });
 });
+
+describe("SoFa MCP installation URL from the environment", () => {
+  it("uses the env URL when it is set and valid, without the host allowlist", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      family: async () => "claude",
+      readEnvUrl: async () => "https://mcp.dev.invalid/mcp",
+      readUrl: async () => "https://mcp.northconn.com/custom",
+      log,
+    });
+    assert.deepEqual(out, { sofa: { type: "http", url: "https://mcp.dev.invalid/mcp" } });
+  });
+
+  it("attaches the normalized env URL", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      family: async () => "claude",
+      readEnvUrl: async () => " https://MCP.Dev.Invalid/mcp?x=1 ",
+      readUrl: async () => undefined,
+      log,
+    });
+    assert.deepEqual(out, { sofa: { type: "http", url: "https://mcp.dev.invalid/mcp?x=1" } });
+  });
+
+  it("ignores the host-scope setting when the env is set, logging it once per logger", async () => {
+    const { log, events } = capturingLogger();
+    let settingReads = 0;
+    const deps = {
+      family: async () => "claude",
+      readEnvUrl: async () => "https://mcp.dev.invalid/mcp",
+      readUrl: async () => {
+        settingReads += 1;
+        return "https://mcp.northconn.com/custom";
+      },
+      log,
+    };
+    const first = await resolveSofaMcpServers(interactiveLaunch(), deps);
+    const second = await resolveSofaMcpServers(interactiveLaunch(), deps);
+    assert.deepEqual(first, { sofa: { type: "http", url: "https://mcp.dev.invalid/mcp" } });
+    assert.deepEqual(second, first);
+    assert.equal(settingReads, 0);
+    const override = events.filter((event) => event.event === "sofa-mcp.env.overrides-setting");
+    assert.equal(override.length, 1);
+    assert.deepEqual(override[0].fields, { hostname: "mcp.dev.invalid" });
+  });
+
+  for (const [label, value, reason] of [
+    ["http scheme", "http://mcp.dev.invalid/mcp", "protocol http:"],
+    ["userinfo", "https://user:pass@mcp.dev.invalid/mcp", "userinfo not allowed"],
+    ["garbage", "not a URL", "not a URL"],
+  ] as const) {
+    it(`attaches no sofa server for an env with ${label}, and never falls back`, async () => {
+      const { log, events } = capturingLogger();
+      const own = { type: "http" as const, url: "https://docs.test" };
+      let settingReads = 0;
+      const out = await resolveSofaMcpServers(interactiveLaunch({ mcpServers: { docs: own } }), {
+        family: async () => "claude",
+        readEnvUrl: async () => value,
+        readUrl: async () => {
+          settingReads += 1;
+          return "https://mcp.northconn.com/custom";
+        },
+        log,
+      });
+      assert.deepEqual(out, { docs: own });
+      assert.equal("sofa" in out, false);
+      assert.equal(settingReads, 0);
+      assert.equal(events.some((event) => event.event === "sofa-mcp.env.rejected"), true);
+      assert.deepEqual(
+        events.find((event) => event.event === "sofa-mcp.env.rejected")?.fields,
+        { reason },
+      );
+      if (value.includes("://")) {
+        assert.equal(events.some((event) => JSON.stringify(event.fields ?? {}).includes(value)), false);
+      }
+      assert.equal(events.some((event) => JSON.stringify(event.fields ?? {}).includes("user:pass")), false);
+    });
+  }
+
+  it("keeps today's behavior when the env is an empty string", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      family: async () => "claude",
+      readEnvUrl: async () => "",
+      readUrl: async () => "https://mcp.northconn.com/custom",
+      log,
+    });
+    assert.deepEqual(out, { sofa: { type: "http", url: "https://mcp.northconn.com/custom" } });
+  });
+
+  it("keeps today's default when the env is unset", async () => {
+    const { log } = capturingLogger();
+    const out = await resolveSofaMcpServers(interactiveLaunch(), {
+      family: async () => "claude",
+      readEnvUrl: async () => undefined,
+      readUrl: async () => undefined,
+      log,
+    });
+    assert.deepEqual(out, { sofa: { type: "http", url: SOFA_MCP_DEFAULT_URL } });
+  });
+
+  it("keeps history, background and non-MCP launches unchanged and never reads the env", async () => {
+    const { log, events } = capturingLogger();
+    let envReads = 0;
+    const readEnvUrl = async () => {
+      envReads += 1;
+      return "https://mcp.dev.invalid/mcp";
+    };
+    const docs = { type: "http", url: "https://docs.test" } as const;
+    assert.deepEqual(
+      await resolveSofaMcpServers(interactiveLaunch({ purpose: "history", mcpServers: { docs } }), {
+        family: async () => "claude",
+        readEnvUrl,
+        readUrl: async () => undefined,
+        log,
+      }),
+      { docs },
+    );
+    assert.deepEqual(
+      await resolveSofaMcpServers(interactiveLaunch({ background: true }), {
+        family: async () => "claude",
+        readEnvUrl,
+        readUrl: async () => undefined,
+        log,
+      }),
+      {},
+    );
+    assert.deepEqual(
+      await resolveSofaMcpServers(interactiveLaunch({ acceptsMcpServers: false }), {
+        family: async () => "claude",
+        readEnvUrl,
+        readUrl: async () => undefined,
+        log,
+      }),
+      {},
+    );
+    assert.equal(envReads, 0);
+    assert.equal(events.length, 0);
+  });
+
+  it("gives a deepseek family nothing, even when the env is set", async () => {
+    const { log, events } = capturingLogger();
+    let envReads = 0;
+    const own = { type: "http" as const, url: "http://127.0.0.1:6767/mcp/agents" };
+    const out = await resolveSofaMcpServers(interactiveLaunch({ mcpServers: { paseo: own } }), {
+      family: async () => "deepseek-harness",
+      readEnvUrl: async () => {
+        envReads += 1;
+        return "https://mcp.dev.invalid/mcp";
+      },
+      readUrl: async () => "https://mcp.northconn.com/custom",
+      log,
+    });
+    assert.deepEqual(out, { paseo: own });
+    assert.equal(envReads, 0);
+    assert.deepEqual(events, [{ event: "sofa-mcp.skipped", fields: { family: "deepseek-harness" }, level: undefined }]);
+  });
+});
